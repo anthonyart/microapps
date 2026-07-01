@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>index.html -- Artifact Canvas</title>
+  <meta name="color-scheme" content="light dark" />
+  <style>
+    :root { --pad: 14px; --radius: 10px; }
+    body { margin: 0; font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    header { position: sticky; top: 0; backdrop-filter: blur(8px); padding: var(--pad); border-bottom: 1px solid color-mix(in oklab, CanvasText 20%, Canvas 80%); }
+    main { padding: var(--pad); display: grid; grid-template-columns: 340px 1fr; gap: var(--pad); }
+    @media (max-width: 900px){ main{ grid-template-columns: 1fr; } }
+    .card { border: 1px solid color-mix(in oklab, CanvasText 20%, Canvas 80%); border-radius: var(--radius); padding: var(--pad); background: color-mix(in oklab, Canvas 92%, CanvasText 8%); }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button, input, select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in oklab, CanvasText 25%, Canvas 75%); background: Canvas; color: CanvasText; }
+    button { cursor: pointer; }
+    button.primary { border-color: color-mix(in oklab, CanvasText 35%, Canvas 65%); }
+    small, .muted { opacity: .8; }
+    ul { margin: 10px 0 0 0; padding: 0 0 0 18px; }
+    li { margin: 4px 0; }
+    a { color: inherit; text-decoration: underline; text-decoration-style: dotted; }
+    pre { margin: 0; padding: 10px; border-radius: 8px; overflow:auto; background: color-mix(in oklab, Canvas 86%, CanvasText 14%); }
+    .tabs a { text-decoration: none; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; }
+    .tabs a.active { border-color: color-mix(in oklab, CanvasText 25%, Canvas 75%); background: color-mix(in oklab, Canvas 88%, CanvasText 12%); }
+    iframe { width: 100%; height: 68vh; border: 1px solid color-mix(in oklab, CanvasText 25%, Canvas 75%); border-radius: 10px; background: Canvas; }
+    code { font-family: inherit; }
+  </style>
+</head>
+<body>
+  <header class="row" style="justify-content: space-between;">
+    <div class="row">
+      <strong>index.html</strong>
+      <span class="muted">artifact canvas</span>
+    </div>
+    <nav class="row tabs" id="tabs">
+      <a href="#/view" data-route="/view">View</a>
+      <a href="#/iframe" data-route="/iframe">Iframe</a>
+      <a href="#/about" data-route="/about">About</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card" id="left">
+      <div class="row" style="justify-content: space-between;">
+        <strong>Assets</strong>
+        <span class="muted" id="modeBadge">mode: auto</span>
+      </div>
+
+      <div style="margin-top:10px" class="row">
+        <button class="primary" id="btnAuto">Auto Load</button>
+        <button id="btnOpenFolder">Open Folder…</button>
+        <button id="btnClear">Clear</button>
+      </div>
+
+      <div style="margin-top:10px">
+        <small class="muted">
+          Folder listing is sandboxed by browsers. "Open Folder" works in Chromium-based browsers with user permission.
+          "Auto Load" uses a server endpoint if available.
+        </small>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="row" style="justify-content: space-between;">
+          <strong>List</strong>
+          <small class="muted" id="listMeta">0 items</small>
+        </div>
+        <ul id="fileList"></ul>
+      </div>
+
+      <div style="margin-top:14px">
+        <strong>Log</strong>
+        <pre id="log" aria-live="polite"></pre>
+      </div>
+    </section>
+
+    <section class="card" id="right">
+      <div id="panel"></div>
+    </section>
+  </main>
+
+<script>
+(() => {
+  const $ = (sel) => document.querySelector(sel);
+  const logEl = $("#log");
+  const fileListEl = $("#fileList");
+  const listMetaEl = $("#listMeta");
+  const modeBadgeEl = $("#modeBadge");
+  const tabsEl = $("#tabs");
+  const panelEl = $("#panel");
+
+  const state = {
+    mode: "auto", // "server" | "fs" | "auto"
+    items: [],    // { name, href, kind, size? }
+    fsRoot: null, // FileSystemDirectoryHandle
+  };
+
+  function log(...args){
+    const line = args.map(x => (typeof x === "string" ? x : JSON.stringify(x))).join(" ");
+    logEl.textContent += (logEl.textContent ? "\n" : "") + line;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function setMode(m){
+    state.mode = m;
+    modeBadgeEl.textContent = `mode: ${m}`;
+  }
+
+  function setItems(items){
+    state.items = items || [];
+    fileListEl.innerHTML = "";
+    for (const it of state.items){
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.textContent = it.name;
+      a.href = it.href || "#";
+      a.addEventListener("click", (e) => {
+        if (!it.href || it.href === "#") { e.preventDefault(); return; }
+        // If it's a same-origin file, show it in the View panel
+        if (it.href.startsWith("blob:") || it.href.startsWith(location.origin) || it.href.startsWith("./") || it.href.startsWith("../")) {
+          // route to view
+          location.hash = "#/view";
+          setTimeout(() => viewUrl(it.href, it.name), 0);
+          e.preventDefault();
+        }
+      });
+      li.appendChild(a);
+      if (it.kind) li.appendChild(document.createTextNode(`  `));
+      if (it.kind) {
+        const small = document.createElement("small");
+        small.className = "muted";
+        small.textContent = `[${it.kind}${it.size != null ? `, ${it.size}b` : ""}]`;
+        li.appendChild(small);
+      }
+      fileListEl.appendChild(li);
+    }
+    listMetaEl.textContent = `${state.items.length} items`;
+  }
+
+  // ---------- ROUTER ----------
+  function route(){
+    const hash = location.hash || "#/view";
+    const path = hash.replace(/^#/, "");
+    for (const a of tabsEl.querySelectorAll("a")){
+      a.classList.toggle("active", a.dataset.route === path);
+    }
+    panelEl.innerHTML = "";
+    if (path === "/view") renderViewPanel();
+    else if (path === "/iframe") renderIframePanel();
+    else renderAboutPanel();
+  }
+  window.addEventListener("hashchange", route);
+
+  // ---------- PANELS ----------
+  function renderViewPanel(){
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `
+      <div class="row" style="justify-content: space-between;">
+        <strong>View</strong>
+        <small class="muted">Render a file or URL in-page</small>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <input id="viewInput" style="flex:1; min-width: 240px" placeholder="Paste URL or select from list…" />
+        <button id="viewGo" class="primary">Open</button>
+      </div>
+      <div style="margin-top:10px">
+        <pre id="viewInfo"></pre>
+      </div>
+      <div style="margin-top:10px">
+        <iframe id="viewFrame"
+          sandbox="allow-same-origin allow-scripts allow-forms allow-modals allow-popups"
+          referrerpolicy="no-referrer"></iframe>
+      </div>
+    `;
+    panelEl.appendChild(wrap);
+
+    $("#viewGo").addEventListener("click", () => {
+      const url = $("#viewInput").value.trim();
+      if (!url) return;
+      viewUrl(url);
+    });
+  }
+
+  function viewUrl(url, label){
+    const info = $("#viewInfo");
+    const frame = $("#viewFrame");
+    if (info) info.textContent = `opening: ${label ? label + " -> " : ""}${url}`;
+    if (frame) frame.src = url;
+  }
+
+  function renderIframePanel(){
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `
+      <div class="row" style="justify-content: space-between;">
+        <strong>Iframe Sandbox</strong>
+        <small class="muted">Run isolated HTML snippets</small>
+      </div>
+
+      <div style="margin-top:10px">
+        <small class="muted">This runs as a sandboxed iframe via <code>srcdoc</code>.</small>
+      </div>
+
+      <div style="margin-top:10px">
+        <textarea id="srcdoc" style="width:100%; height: 180px; padding:10px; border-radius: 10px; border: 1px solid color-mix(in oklab, CanvasText 25%, Canvas 75%); background: Canvas; color: CanvasText;"></textarea>
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="runSrcdoc">Run</button>
+        <button id="loadTemplate">Load Template</button>
+      </div>
+
+      <div style="margin-top:10px">
+        <iframe id="sandboxFrame"
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"></iframe>
+      </div>
+    `;
+    panelEl.appendChild(wrap);
+
+    const ta = $("#srcdoc");
+    const frame = $("#sandboxFrame");
+
+    $("#loadTemplate").addEventListener("click", () => {
+      ta.value =
+`<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:14px/1.4 system-ui;margin:16px} button{padding:8px 10px}</style></head>
+<body>
+<h3>Hello from srcdoc</h3>
+<button id="b">Click</button>
+<pre id="o"></pre>
+<script>
+document.getElementById('b').onclick = () => {
+  document.getElementById('o').textContent = 'time: ' + new Date().toISOString();
+};
+<\/script>
+</body></html>`;
+    });
+
+    $("#runSrcdoc").addEventListener("click", () => {
+      frame.srcdoc = ta.value || "<p>(empty)</p>";
+    });
+
+    // default template
+    $("#loadTemplate").click();
+    $("#runSrcdoc").click();
+  }
+
+  function renderAboutPanel(){
+    const wrap = document.createElement("div");
+    wrap.innerHTML = `
+      <div class="row" style="justify-content: space-between;">
+        <strong>About</strong>
+        <small class="muted">single-file, embedded, portable</small>
+      </div>
+
+      <p style="margin-top:10px">
+        This <code>index.html</code> is meant to be your "artifact boundary":
+        agents can output it, humans can open it, servers can serve it, and it can bootstrap a SPA.
+      </p>
+
+      <ul>
+        <li><strong>Auto Load</strong> tries <code>/api/list</code> (server mode) first.</li>
+        <li><strong>Open Folder</strong> uses the File System Access API (permissioned).</li>
+        <li><strong>View</strong> opens a URL/blob in a sandboxed iframe.</li>
+        <li><strong>Iframe</strong> runs HTML snippets via <code>srcdoc</code>.</li>
+      </ul>
+
+      <p class="muted">
+        Tip: If you add a tiny server endpoint that returns JSON for directory listing,
+        this becomes fully automatic and works everywhere.
+      </p>
+
+      <pre>{
+  "api": {
+    "list": "GET /api/list -> [{ name, href, kind, size }]"
+  }
+}</pre>
+    `;
+    panelEl.appendChild(wrap);
+  }
+
+  // ---------- LOADERS ----------
+  async function tryServerList(){
+    // Convention: GET /api/list returns JSON array or {items:[...]}
+    const url = "./api/list";
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(`server list failed: ${r.status}`);
+    const data = await r.json();
+    const items = Array.isArray(data) ? data : (data.items || []);
+    // normalize href: if missing, use name
+    return items.map(it => ({
+      name: it.name,
+      href: it.href || it.name,
+      kind: it.kind || "file",
+      size: it.size ?? null
+    }));
+  }
+
+  async function openFolderAndList(){
+    if (!window.showDirectoryPicker) {
+      throw new Error("showDirectoryPicker not supported in this browser");
+    }
+    const dir = await window.showDirectoryPicker();
+    state.fsRoot = dir;
+    const items = [];
+    for await (const [name, handle] of dir.entries()){
+      if (handle.kind === "file"){
+        const file = await handle.getFile();
+        const href = URL.createObjectURL(file);
+        items.push({ name, href, kind: "file", size: file.size });
+      } else {
+        // directories can’t be "opened" directly, but we can show them
+        items.push({ name: name + "/", href: "#", kind: "dir", size: null });
+      }
+    }
+    // sort dirs first, then files
+    items.sort((a,b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : (a.kind === "dir" ? -1 : 1)));
+    return items;
+  }
+
+  async function autoLoad(){
+    log("auto load…");
+    // try server first (best UX when present)
+    try {
+      const items = await tryServerList();
+      setMode("server");
+      setItems(items);
+      log("loaded via server: ./api/list");
+      return;
+    } catch (e) {
+      log(String(e));
+    }
+    // then try fs picker (interactive)
+    try {
+      const items = await openFolderAndList();
+      setMode("fs");
+      setItems(items);
+      log("loaded via folder picker");
+      return;
+    } catch (e) {
+      setMode("auto");
+      log("could not auto-load folder listing in this environment.");
+      log("Tip: serve this folder with a tiny server that implements GET ./api/list");
+    }
+  }
+
+  // ---------- UI EVENTS ----------
+  $("#btnAuto").addEventListener("click", autoLoad);
+  $("#btnOpenFolder").addEventListener("click", async () => {
+    try {
+      const items = await openFolderAndList();
+      setMode("fs");
+      setItems(items);
+      log("opened folder + listed items");
+    } catch (e) {
+      log(String(e));
+    }
+  });
+  $("#btnClear").addEventListener("click", () => {
+    setItems([]);
+    logEl.textContent = "";
+    log("cleared.");
+  });
+
+  // init
+  route();
+  // kick auto-load gently, but don’t spam errors
+  setTimeout(() => { autoLoad(); }, 50);
+})();
+</script>
+</body>
+</html>

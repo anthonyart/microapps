@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Tag Matching Game</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #1a1a1a;
+            color: #fff;
+            font-family: monospace;
+        }
+        .tag {
+            position: absolute;
+            padding: 5px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            user-select: none;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+        }
+        .selected {
+            background: rgba(0, 255, 0, 0.2);
+            border-color: #0f0;
+        }
+        #score {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            font-size: 24px;
+            z-index: 1000;
+        }
+        #gameOver {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+        }
+        button {
+            padding: 10px 20px;
+            background: #4CAF50;
+            border: none;
+            color: white;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div id="score">Score: 0</div>
+    <div id="gameOver">
+        <h2>Game Over!</h2>
+        <p>Final Score: <span id="finalScore">0</span></p>
+        <button onclick="startGame()">Play Again</button>
+    </div>
+
+    <script>
+        const tags = [
+            'div', 'p', 'span', 'h1', 'h2', 'article', 'section',
+            'nav', 'header', 'footer', 'main', 'aside', 'figure',
+            'figcaption', 'details', 'summary', 'mark', 'time'
+        ];
+        
+        let score = 0;
+        let selectedTag = null;
+        let activeTags = [];
+        let gameInterval;
+        let isGameOver = false;
+
+        function createTag(isClosing = false) {
+            const tag = document.createElement('div');
+            const randomTag = tags[Math.floor(Math.random() * tags.length)];
+            tag.className = 'tag';
+            tag.textContent = isClosing ? `</${randomTag}>` : `<${randomTag}>`;
+            tag.dataset.tagName = randomTag;
+            tag.dataset.isClosing = isClosing;
+            tag.style.left = Math.random() * (window.innerWidth - 100) + 'px';
+            tag.style.top = '-50px';
+            
+            tag.addEventListener('click', () => handleTagClick(tag));
+            
+            document.body.appendChild(tag);
+            return tag;
+        }
+
+        function handleTagClick(tag) {
+            if (isGameOver) return;
+            
+            if (!selectedTag) {
+                if (tag.dataset.isClosing === 'true') return;
+                selectedTag = tag;
+                tag.classList.add('selected');
+            } else {
+                if (tag.dataset.isClosing === 'false') {
+                    selectedTag.classList.remove('selected');
+                    selectedTag = tag;
+                    tag.classList.add('selected');
+                    return;
+                }
+
+                if (selectedTag.dataset.tagName === tag.dataset.tagName) {
+                    score++;
+                    selectedTag.remove();
+                    tag.remove();
+                    activeTags = activeTags.filter(t => t !== tag && t !== selectedTag);
+                } else {
+                    score = Math.max(0, score - 1);
+                }
+                
+                selectedTag.classList.remove('selected');
+                selectedTag = null;
+                
+                document.getElementById('score').textContent = `Score: ${score}`;
+            }
+        }
+
+        function moveTag(tag) {
+            const currentTop = parseFloat(tag.style.top);
+            tag.style.top = (currentTop + 1) + 'px';
+            
+            if (currentTop > window.innerHeight) {
+                if (tag.dataset.isClosing === 'false') {
+                    score = Math.max(0, score - 1);
+                    document.getElementById('score').textContent = `Score: ${score}`;
+                }
+                tag.remove();
+                activeTags = activeTags.filter(t => t !== tag);
+                
+                if (tag === selectedTag) {
+                    selectedTag = null;
+                }
+            }
+        }
+
+        function spawnTags() {
+            if (Math.random() < 0.03) {
+                const openingTag = createTag(false);
+                const closingTag = createTag(true);
+                activeTags.push(openingTag, closingTag);
+            }
+        }
+
+        function gameLoop() {
+            if (isGameOver) return;
+            
+            spawnTags();
+            activeTags.forEach(moveTag);
+            
+            if (activeTags.length > 30) {
+                endGame();
+            }
+        }
+
+        function endGame() {
+            isGameOver = true;
+            clearInterval(gameInterval);
+            document.getElementById('finalScore').textContent = score;
+            document.getElementById('gameOver').style.display = 'block';
+        }
+
+        function startGame() {
+            // Clean up previous game
+            isGameOver = false;
+            score = 0;
+            selectedTag = null;
+            activeTags.forEach(tag => tag.remove());
+            activeTags = [];
+            document.getElementById('score').textContent = 'Score: 0';
+            document.getElementById('gameOver').style.display = 'none';
+            
+            // Start new game
+            clearInterval(gameInterval);
+            gameInterval = setInterval(gameLoop, 50);
+        }
+
+        startGame();
+    </script>
+</body>
+</html>
